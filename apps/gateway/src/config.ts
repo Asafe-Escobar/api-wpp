@@ -21,7 +21,7 @@ const schema = z
     WHATSAPP_PHONE_NUMBER_ID: z.string().optional(),
     WHATSAPP_API_VERSION: z.string().default('v25.0'),
     WEBHOOK_VERIFY_TOKEN: z.string().optional(),
-    /** If set, POST /webhook must carry a valid X-Hub-Signature-256. */
+    /** POST /webhook must carry a valid X-Hub-Signature-256 (required with cloud). */
     META_APP_SECRET: z.string().optional(),
     /** CRM tenant that owns the Cloud API number. */
     CLOUD_TENANT_ID: z.uuid().optional(),
@@ -31,7 +31,7 @@ const schema = z
   })
   .superRefine((c, ctx) => {
     const need = c.WHATSAPP_PROVIDER === 'cloud'
-      ? (['WHATSAPP_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID', 'WEBHOOK_VERIFY_TOKEN', 'CLOUD_TENANT_ID'] as const)
+      ? (['WHATSAPP_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID', 'WEBHOOK_VERIFY_TOKEN', 'META_APP_SECRET', 'CLOUD_TENANT_ID'] as const)
       : (['SESSION_ENCRYPTION_KEY'] as const);
     for (const k of need) if (!c[k]) ctx.addIssue({ code: 'custom', path: [k], message: `${k} is required with WHATSAPP_PROVIDER=${c.WHATSAPP_PROVIDER}` });
   });

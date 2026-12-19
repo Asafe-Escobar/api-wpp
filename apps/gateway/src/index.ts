@@ -89,7 +89,7 @@ async function main() {
       ? {
           cloud: {
             verifyToken: config.WEBHOOK_VERIFY_TOKEN!,
-            ...(config.META_APP_SECRET ? { appSecret: config.META_APP_SECRET } : {}),
+            appSecret: config.META_APP_SECRET!,
             onEvent: (payload: unknown) => handleCloudWebhook(db, c, payload, log),
             onError: (err: unknown) => log.error({ err }, 'cloud webhook processing failed'),
           },

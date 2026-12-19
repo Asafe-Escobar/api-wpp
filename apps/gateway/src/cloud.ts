@@ -74,13 +74,11 @@ export class CloudInstanceManager {
   }
 }
 
-const preview = (t?: string) => (t && t.length > 20 ? `${t.slice(0, 20)}…` : t);
-
 /** Processes one Meta webhook payload (called after the 200 went out). */
 export async function handleCloudWebhook(db: Database, m: Pick<CloudInstanceManager, 'instanceId' | 'setup'>, payload: unknown, log: Logger): Promise<void> {
   const { inbound, statuses } = parseCloudWebhook(payload, m.setup.phoneNumberId, m.instanceId);
   for (const n of inbound) {
-    log.info({ messageId: n.message.messageId, type: n.message.type, from: `…${n.message.fromPhone.slice(-4)}`, textPreview: preview(n.message.text), textLength: n.message.text?.length ?? 0 }, 'cloud inbound');
+    log.info({ messageId: n.message.messageId, type: n.message.type, textLength: n.message.text?.length ?? 0 }, 'cloud inbound');
     await handleInbound(db, m.setup.tenantId, n);
   }
   const receipts = statuses.filter((s) => s.status === 'delivered' || s.status === 'read');

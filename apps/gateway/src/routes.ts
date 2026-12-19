@@ -34,8 +34,8 @@ export interface RouteDeps {
   /** WhatsApp Cloud API webhook, test only (public: GET /webhook, POST /webhook). */
   cloud?: {
     verifyToken: string;
-    /** If set, X-Hub-Signature-256 is required. */
-    appSecret?: string;
+    /** X-Hub-Signature-256 is always checked: without it the route would be open. */
+    appSecret: string;
     /** Runs after the 200 went out. */
     onEvent(payload: unknown): Promise<void>;
     onError?(err: unknown): void;
@@ -163,7 +163,7 @@ export function buildServer(deps: RouteDeps): FastifyInstance {
       s.addContentTypeParser('application/json', { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
       s.post('/webhook', { bodyLimit: 1024 * 1024 }, async (req, reply) => {
         const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-        if (cloud.appSecret && !verifyMetaSignature(raw, req.headers['x-hub-signature-256'] as string | undefined, cloud.appSecret)) {
+        if (!verifyMetaSignature(raw, req.headers['x-hub-signature-256'] as string | undefined, cloud.appSecret)) {
           return reply.status(401).send({ error: 'invalid signature' });
         }
         let payload: unknown;
