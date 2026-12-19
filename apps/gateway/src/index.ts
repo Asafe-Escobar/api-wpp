@@ -1,5 +1,6 @@
-import { BaileysDriver } from '@iabio/whatsapp-provider';
+import { BaileysDriver, CloudApiError, cloudSocket, createCloudClient, type DriverSocket } from '@iabio/whatsapp-provider';
 import { Redis } from 'ioredis';
+import { CloudInstanceManager, handleCloudWebhook } from './cloud.js';
 import { loadConfig } from './config.js';
 import { createLogger } from './core/index.js';
 import { createDb, runMigrations } from './db/client.js';
@@ -21,21 +22,42 @@ async function main() {
   const { db, close: closeDb } = createDb(config.DATABASE_URL);
   const redis = new Redis(config.REDIS_URL, { maxRetriesPerRequest: null });
 
+  const cloudApi = config.WHATSAPP_PROVIDER === 'cloud';
   let workers: OutboundWorkers | undefined;
-  const manager = new InstanceManager({
-    db,
-    driver: new BaileysDriver(),
-    sessionKeys: config.sessionKeys,
-    log,
-    onInbound: (tenantId, n) => handleInbound(db, tenantId, n),
-    onStatus: (instanceId, ups) => handleReceipts(db, instanceId, ups),
-    onConnected: (id) => workers?.ensure(id),
-  });
+  let manager: Pick<InstanceManager, 'socket' | 'requestPairing' | 'pause' | 'resume'>;
+  let cloud: CloudInstanceManager | undefined;
+  if (cloudApi) {
+    const client = createCloudClient({ token: config.WHATSAPP_TOKEN!, phoneNumberId: config.WHATSAPP_PHONE_NUMBER_ID!, apiVersion: config.WHATSAPP_API_VERSION });
+    const base = cloudSocket(client);
+    const sock: DriverSocket = {
+      ...base,
+      sendText: (jid, text) =>
+        base.sendText(jid, text).catch((err) => {
+          // Graph API error: status, code and trace id only (never the token or the text).
+          if (err instanceof CloudApiError) log.error({ httpStatus: err.httpStatus, code: err.code, fbtraceId: err.fbtraceId, msg: err.message }, 'cloud send failed');
+          throw err;
+        }),
+    };
+    cloud = new CloudInstanceManager(db, sock, { tenantId: config.CLOUD_TENANT_ID!, phoneNumberId: config.WHATSAPP_PHONE_NUMBER_ID! });
+    await cloud.init();
+    manager = cloud;
+  } else {
+    const baileys = new InstanceManager({
+      db,
+      driver: new BaileysDriver(),
+      sessionKeys: config.sessionKeys,
+      log,
+      onInbound: (tenantId, n) => handleInbound(db, tenantId, n),
+      onStatus: (instanceId, ups) => handleReceipts(db, instanceId, ups),
+      onConnected: (id) => workers?.ensure(id),
+    });
+    manager = baileys;
+    await baileys.restoreAll();
+  }
   workers = new OutboundWorkers({ db, redis, deps: dbWorkerDeps(db, manager), log });
 
   // Every instance gets its worker (messages wait in the queue while it is not CONNECTED).
   for (const { id } of await db.select({ id: instances.id }).from(instances)) workers.ensure(id);
-  await manager.restoreAll();
 
   let dispatching = false;
   const webhookTimer = setInterval(async () => {
@@ -57,9 +79,25 @@ async function main() {
     await purgeDeliveredWebhooks(db).catch((err) => log.error({ err }, 'webhook purge failed'));
   }, GUARD_INTERVAL_MS);
 
-  const server = buildServer({ db, token: config.GATEWAY_API_TOKEN, manager, enqueue: (job) => workers!.enqueue(job) });
+  const c = cloud;
+  const server = buildServer({
+    db,
+    token: config.GATEWAY_API_TOKEN,
+    manager,
+    enqueue: (job) => workers!.enqueue(job),
+    ...(c
+      ? {
+          cloud: {
+            verifyToken: config.WEBHOOK_VERIFY_TOKEN!,
+            ...(config.META_APP_SECRET ? { appSecret: config.META_APP_SECRET } : {}),
+            onEvent: (payload: unknown) => handleCloudWebhook(db, c, payload, log),
+            onError: (err: unknown) => log.error({ err }, 'cloud webhook processing failed'),
+          },
+        }
+      : {}),
+  });
   await server.listen({ host: config.GATEWAY_HOST, port: config.GATEWAY_PORT });
-  log.info({ port: config.GATEWAY_PORT }, 'gateway listening');
+  log.info({ port: config.GATEWAY_PORT, provider: config.WHATSAPP_PROVIDER }, 'gateway listening');
 
   const shutdown = async () => {
     clearInterval(webhookTimer);

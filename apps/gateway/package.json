@@ -11,7 +11,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx src/db/migrate.ts"
+    "db:migrate": "tsx src/db/migrate.ts",
+    "webhook:simulate": "tsx --env-file-if-exists=../../.env --env-file-if-exists=.env scripts/simulate-webhook.ts"
   },
   "dependencies": {
     "@iabio/gateway-contract": "workspace:*",

@@ -8,6 +8,7 @@ import {
   tenantRequestSchema,
   type HealthEvent,
 } from '@iabio/gateway-contract';
+import { verifyMetaSignature } from '@iabio/whatsapp-provider';
 import { and, asc, eq, gt } from 'drizzle-orm';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -30,6 +31,15 @@ export interface RouteDeps {
   manager: Pick<InstanceManager, 'requestPairing' | 'pause' | 'resume'>;
   enqueue(job: OutboundJob): Promise<void>;
   now?: () => Date;
+  /** WhatsApp Cloud API webhook, test only (public: GET /webhook, POST /webhook). */
+  cloud?: {
+    verifyToken: string;
+    /** If set, X-Hub-Signature-256 is required. */
+    appSecret?: string;
+    /** Runs after the 200 went out. */
+    onEvent(payload: unknown): Promise<void>;
+    onError?(err: unknown): void;
+  };
 }
 
 export function buildServer(deps: RouteDeps): FastifyInstance {
@@ -39,7 +49,8 @@ export function buildServer(deps: RouteDeps): FastifyInstance {
 
   app.get('/healthz', async () => ({ ok: true }));
   app.addHook('onRequest', async (req, reply) => {
-    if (req.url === '/healthz') return;
+    const path = req.url.split('?')[0];
+    if (path === '/healthz' || (deps.cloud && path === '/webhook')) return;
     const h = req.headers.authorization ?? '';
     if (!h.startsWith('Bearer ') || !sameToken(h.slice(7), deps.token)) return reply.status(401).send({ error: 'unauthorized' });
   });
@@ -135,6 +146,38 @@ export function buildServer(deps: RouteDeps): FastifyInstance {
     await deps.db.insert(optOuts).values({ tenantId: b.tenantId, phoneE164: b.phone, source: 'crm' }).onConflictDoNothing();
     return { optedOut: true };
   });
+
+  const cloud = deps.cloud;
+  if (cloud) {
+    /** Meta verification: echo hub.challenge as plain text. */
+    app.get('/webhook', async (req, reply) => {
+      const q = req.query as Record<string, string | undefined>;
+      if (q['hub.mode'] === 'subscribe' && sameToken(q['hub.verify_token'] ?? '', cloud.verifyToken)) {
+        return reply.status(200).type('text/plain').send(q['hub.challenge'] ?? '');
+      }
+      return reply.status(403).send({ error: 'forbidden' });
+    });
+    app.register(async (s) => {
+      // Raw body: the signature is over the exact bytes Meta sent.
+      s.removeContentTypeParser('application/json');
+      s.addContentTypeParser('application/json', { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
+      s.post('/webhook', { bodyLimit: 1024 * 1024 }, async (req, reply) => {
+        const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        if (cloud.appSecret && !verifyMetaSignature(raw, req.headers['x-hub-signature-256'] as string | undefined, cloud.appSecret)) {
+          return reply.status(401).send({ error: 'invalid signature' });
+        }
+        let payload: unknown;
+        try {
+          payload = JSON.parse(raw.toString('utf8'));
+        } catch {
+          return reply.status(400).send({ error: 'invalid json' });
+        }
+        reply.status(200).send('EVENT_RECEIVED');
+        setImmediate(() => void cloud.onEvent(payload).catch((err) => cloud.onError?.(err)));
+        return reply;
+      });
+    });
+  }
 
   return app;
 }
