@@ -1,0 +1,12 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+# baileys' preinstall only checks the Node version and protobufjs' postinstall is
+# optional: keep both off (supply chain).
+allowBuilds:
+  baileys: false
+  protobufjs: false
+  esbuild: true
+  msgpackr-extract: true
+minimumReleaseAgeExclude:
+  - bullmq@6.7.16
