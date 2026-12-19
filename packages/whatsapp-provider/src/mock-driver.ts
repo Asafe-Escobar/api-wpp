@@ -1,5 +1,5 @@
 /** In-memory driver for tests: never touches the network or a real number. */
-import type { BrowserIdentity, ConnectionUpdate, DriverEvents, DriverSocket, OpenOptions, WaMessageKey, WhatsAppDriver } from './types.js';
+import type { BrowserIdentity, ConnectionUpdate, DriverEvents, DriverSocket, OpenOptions, StatusUpdate, WaMessageKey, WhatsAppDriver } from './types.js';
 
 export interface MockCall {
   instanceId: string;
@@ -55,5 +55,10 @@ export class MockDriver implements WhatsAppDriver {
   /** Simulate incoming raw messages. */
   receive(instanceId: string, messages: unknown[]): void {
     this.events.get(instanceId)?.onMessages(messages);
+  }
+
+  /** Simulate delivery/read receipts. */
+  receipts(instanceId: string, updates: StatusUpdate[]): void {
+    this.events.get(instanceId)?.onStatus?.(updates);
   }
 }

@@ -6,7 +6,7 @@
 import makeWASocket, { Browsers, DisconnectReason, jidNormalizedUser, type WASocket } from 'baileys';
 import { createAuthState } from './auth-state.js';
 import { jidToE164 } from './normalize.js';
-import type { CloseKind, DriverSocket, OpenOptions, WhatsAppDriver } from './types.js';
+import type { CloseKind, DriverSocket, OpenOptions, StatusUpdate, WhatsAppDriver } from './types.js';
 
 export function classifyClose(code: number | undefined): CloseKind {
   switch (code) {
@@ -69,6 +69,16 @@ export class BaileysDriver implements WhatsAppDriver {
     });
     sock.ev.on('messages.upsert', ({ messages, type }) => {
       if (type === 'notify') opts.events.onMessages(messages);
+    });
+    // WebMessageInfo.Status: 4 DELIVERY_ACK, 5 READ, 6 PLAYED.
+    sock.ev.on('messages.update', (ups) => {
+      const out: StatusUpdate[] = [];
+      for (const u of ups) {
+        const st = u.update.status;
+        if (!u.key.fromMe || !u.key.id || typeof st !== 'number' || st < 4) continue;
+        out.push({ waMessageId: u.key.id, status: st >= 5 ? 'read' : 'delivered' });
+      }
+      if (out.length) opts.events.onStatus?.(out);
     });
 
     return {

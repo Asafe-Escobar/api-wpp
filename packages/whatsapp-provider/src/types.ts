@@ -74,6 +74,13 @@ export interface DriverEvents {
   onConnection(update: ConnectionUpdate): void;
   /** Raw incoming messages (`messages.upsert` type `notify`); normalize with `normalizeInbound`. */
   onMessages(messages: unknown[]): void;
+  /** Receipts of messages we sent (`messages.update`). */
+  onStatus?(updates: StatusUpdate[]): void;
+}
+
+export interface StatusUpdate {
+  waMessageId: string;
+  status: 'delivered' | 'read';
 }
 
 /**
